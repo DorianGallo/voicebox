@@ -10,6 +10,7 @@ import uvicorn
 from .app import app  # noqa: F401 -- re-export for uvicorn "backend.main:app"
 from . import config, database
 
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="voicebox backend server")
     parser.add_argument(

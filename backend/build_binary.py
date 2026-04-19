@@ -81,7 +81,6 @@ def build_server(cuda=False):
         args.extend(["--paths", str(qwen_tts_path)])
         logger.info("Using local qwen_tts source from: %s", qwen_tts_path)
 
-    # Add common hidden imports
     args.extend(
         [
             "--hidden-import",
@@ -118,6 +117,8 @@ def build_server(cuda=False):
             "backend.utils.progress",
             "--hidden-import",
             "backend.utils.hf_progress",
+            "--hidden-import",
+            "backend.custom_models",
             "--hidden-import",
             "backend.services.cuda",
             "--hidden-import",

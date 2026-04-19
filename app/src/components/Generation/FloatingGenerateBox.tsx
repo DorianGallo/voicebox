@@ -8,7 +8,9 @@ import { Form, FormControl, FormField, FormItem, FormMessage } from '@/component
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -234,10 +236,10 @@ export function FloatingGenerateBox({
       ref={containerRef}
       className={cn(
         'fixed right-auto',
-        isStoriesRoute
-          ? // Position aligned with story list: after sidebar + padding, width 360px
-            'left-[calc(5rem+2rem)] w-[360px]'
-          : 'left-[calc(5rem+2rem)] right-8 lg:right-auto lg:w-[calc((100%-5rem-4rem)/2-1rem)]',
+          isStoriesRoute
+            ? // Position aligned with story list: after sidebar + padding, width 360px
+              'left-[calc(5rem+2rem)] w-[360px]'
+            : 'left-[calc(5rem+2rem)] right-8 lg:right-auto lg:w-[calc((100%-5rem-4rem)/2-1rem)]',
       )}
       style={{
         // On stories route: offset by track editor height when visible

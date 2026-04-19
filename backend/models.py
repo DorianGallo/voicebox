@@ -76,7 +76,11 @@ class GenerationRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=50000)
     language: str = Field(default="en", pattern="^(zh|en|ja|ko|de|fr|ru|pt|es|it|he|ar|da|el|fi|hi|ms|nl|no|pl|sv|sw|tr)$")
     seed: Optional[int] = Field(None, ge=0)
-    model_size: Optional[str] = Field(default="1.7B", pattern="^(1\\.7B|0\\.6B|1B|3B)$")
+    model_size: Optional[str] = Field(
+        default="1.7B",
+        pattern=r'^(1\.7B|0\.6B|1B|3B|custom:[a-z0-9]([a-z0-9._-]*[a-z0-9])?)$',
+        description="Built-in model size (1.7B, 0.6B, 1B, 3B) or custom model identifier (custom:<slug>)",
+    )
     instruct: Optional[str] = Field(None, max_length=500)
     engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
     max_chunk_chars: int = Field(
@@ -213,6 +217,7 @@ class ModelStatus(BaseModel):
     downloading: bool = False  # True if download is in progress
     size_mb: Optional[float] = None
     loaded: bool = False
+    is_custom: bool = False  # True for user-added custom models — @modified AJ - Kamyab (Ankit Jain)
 
 
 class ModelStatusListResponse(BaseModel):
@@ -253,6 +258,31 @@ class ActiveGenerationTask(BaseModel):
     profile_id: str
     text_preview: str
     started_at: datetime
+
+
+class CustomModelCreate(BaseModel):
+    """Request model for adding a custom model."""
+    hf_repo_id: str = Field(
+        ...,
+        min_length=3,
+        max_length=200,
+        pattern=r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+        description="HuggingFace repo ID in the form '<owner>/<model>' with alphanumeric, dots, underscores, and hyphens.",
+    )
+    display_name: str = Field(..., min_length=1, max_length=100)
+
+
+class CustomModelResponse(BaseModel):
+    """Response model for a custom model."""
+    id: str
+    hf_repo_id: str
+    display_name: str
+    added_at: datetime
+
+
+class CustomModelListResponse(BaseModel):
+    """Response model for custom model list."""
+    models: List[CustomModelResponse]
 
 
 class ActiveTasksResponse(BaseModel):

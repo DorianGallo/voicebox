@@ -2,10 +2,16 @@
 Configuration module for voicebox backend.
 
 Handles data directory configuration for production bundling.
+When running inside a PyInstaller --onefile bundle, the data directory
+defaults to a platform-appropriate user data path (via platformdirs)
+so that files like custom_models.json persist across runs.
+In development the default is the local 'data' directory.
+The --data-dir CLI flag in server.py can override either default.
 """
 
 import logging
 import os
+import sys
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -18,9 +24,20 @@ if _custom_models_dir:
     os.environ["HF_HUB_CACHE"] = _custom_models_dir
     logger.info("Model download path set to: %s", _custom_models_dir)
 
-# Default data directory (used in development)
-_data_dir = Path("data").resolve()
+# Default data directory:
+#   - Inside a PyInstaller bundle: use a platform-appropriate user data dir
+#   - In development: use the local 'data' folder next to the source
+if getattr(sys, '_MEIPASS', None):
+    try:
+        from platformdirs import user_data_dir
+        _data_dir = Path(user_data_dir("voicebox", ensure_exists=False))
+    except ImportError:
+        # Fallback if platformdirs is not installed
+        _data_dir = Path.home() / ".voicebox"
+else:
+    _data_dir = Path("data")
 
+_data_dir = _data_dir.resolve()
 
 def _path_relative_to_any_data_dir(path: Path) -> Path | None:
     """Extract the path within a data dir from an absolute or relative path."""
@@ -35,7 +52,6 @@ def _path_relative_to_any_data_dir(path: Path) -> Path | None:
         return Path()
 
     return None
-
 
 def set_data_dir(path: str | Path):
     """

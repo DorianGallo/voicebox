@@ -8,11 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+import logging
+
 from .. import models
+from .. import custom_models
 from ..utils.platform_detect import get_backend_type
 from ..services.task_queue import create_background_task
 from ..utils.progress import get_progress_manager
 from ..utils.tasks import get_task_manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -381,6 +386,46 @@ async def get_model_status():
                 )
             )
 
+    # ── Inject custom model entries ──────────────────────────────────────
+    try:
+        from huggingface_hub import constants as hf_constants
+
+        custom_entries = custom_models.list_custom_models()
+        for entry in custom_entries:
+            cm_name = f"custom:{entry['id']}"
+            hf_repo = entry.get("hf_repo_id", "")
+            display = entry.get("display_name", cm_name)
+            downloaded = False
+            cm_size_mb = None
+            try:
+                cache_dir = hf_constants.HF_HUB_CACHE
+                repo_cache = Path(cache_dir) / ("models--" + hf_repo.replace("/", "--"))
+                if repo_cache.exists():
+                    snapshots = repo_cache / "snapshots"
+                    if snapshots.exists() and (
+                        any(snapshots.rglob("*.safetensors"))
+                        or any(snapshots.rglob("*.bin"))
+                    ):
+                        downloaded = True
+                        total = sum(f.stat().st_size for f in repo_cache.rglob("*") if f.is_file())
+                        cm_size_mb = total / (1024 * 1024)
+            except Exception:
+                pass
+
+            statuses.append(
+                models.ModelStatus(
+                    model_name=cm_name,
+                    display_name=display,
+                    hf_repo_id=hf_repo,
+                    downloaded=downloaded,
+                    downloading=hf_repo in active_download_repos,
+                    size_mb=cm_size_mb,
+                    loaded=False,
+                )
+            )
+    except Exception:
+        logger.warning("Failed to inject custom model status", exc_info=True)
+
     return models.ModelStatusListResponse(models=statuses)
 
 
@@ -447,6 +492,22 @@ async def delete_model(model_name: str):
     from huggingface_hub import constants as hf_constants
     from ..backends import get_model_config, unload_model_by_config
 
+    # Handle custom models
+    if model_name.startswith("custom:"):
+        custom_id = model_name[len("custom:"):]
+        cm = custom_models.get_custom_model(custom_id)
+        if not cm:
+            raise HTTPException(status_code=404, detail=f"Custom model '{custom_id}' not found")
+        hf_repo_id = cm.get("hf_repo_id", "")
+        try:
+            cache_dir = hf_constants.HF_HUB_CACHE
+            repo_cache_dir = Path(cache_dir) / ("models--" + hf_repo_id.replace("/", "--"))
+            if repo_cache_dir.exists():
+                shutil.rmtree(repo_cache_dir)
+            return {"message": f"Custom model {model_name} cache deleted successfully"}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to delete custom model cache: {str(e)}") from e
+
     config = get_model_config(model_name)
     if not config:
         raise HTTPException(status_code=400, detail=f"Unknown model: {model_name}")
@@ -473,3 +534,40 @@ async def delete_model(model_name: str):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete model: {str(e)}")
+
+
+# ── Custom Model CRUD ──────────────────────────────────────────────────
+
+@router.get("/custom-models")
+async def list_custom_models_endpoint():
+    """List all registered custom models."""
+    return {"models": custom_models.list_custom_models()}
+
+
+@router.post("/custom-models")
+async def add_custom_model_endpoint(data: models.CustomModelCreate):
+    """Register a new HuggingFace custom model (does NOT trigger download)."""
+    try:
+        result = custom_models.add_custom_model(
+            hf_repo_id=data.hf_repo_id,
+            display_name=data.display_name,
+        )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to add custom model: {str(e)}") from e
+
+
+@router.delete("/custom-models/{model_id}")
+async def remove_custom_model_endpoint(model_id: str):
+    """Unregister a custom model (does NOT delete cached files)."""
+    try:
+        removed = custom_models.remove_custom_model(model_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Custom model '{model_id}' not found")
+        return {"message": f"Custom model '{model_id}' removed successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to remove custom model: {str(e)}") from e
