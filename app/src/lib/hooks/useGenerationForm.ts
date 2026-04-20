@@ -12,11 +12,23 @@ import { useGenerationStore } from '@/stores/generationStore';
 import { useServerStore } from '@/stores/serverStore';
 import { useUIStore } from '@/stores/uiStore';
 
+/**
+ * Zod schema for the generation form.
+ *
+ * `modelSize` is a free-form string rather than a strict enum
+ * because it can be either a built-in size ("1.7B", "0.6B") or
+ * a custom model identifier ("custom:<slug>").
+ *
+ * @modified AJ - Kamyab (Ankit Jain) — Changed modelSize from enum to string for custom model support
+ */
 const generationSchema = z.object({
   text: z.string().min(1, '').max(50000),
   language: z.enum(LANGUAGE_CODES as [LanguageCode, ...LanguageCode[]]),
   seed: z.number().int().optional(),
-  modelSize: z.enum(['1.7B', '0.6B', '1B', '3B']).optional(),
+  modelSize: z.string().regex(
+    /^(1\.7B|0\.6B|1B|3B|custom:[a-z0-9][a-z0-9._-]*[a-z0-9])$/,
+    'Must be a built-in size (1.7B, 0.6B, 1B, 3B) or custom model (custom:<slug>)',
+  ).optional(),
   instruct: z.string().max(500).optional(),
   engine: z
     .enum([
@@ -84,53 +96,67 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
 
     try {
       const engine = data.engine || 'qwen';
-      const modelName =
-        engine === 'luxtts'
-          ? 'luxtts'
-          : engine === 'chatterbox'
-            ? 'chatterbox-tts'
-            : engine === 'chatterbox_turbo'
-              ? 'chatterbox-turbo'
-              : engine === 'tada'
-                ? data.modelSize === '3B'
-                  ? 'tada-3b-ml'
-                  : 'tada-1b'
-                : engine === 'kokoro'
-                  ? 'kokoro'
-                  : engine === 'qwen_custom_voice'
-                    ? `qwen-custom-voice-${data.modelSize}`
-                    : `qwen-tts-${data.modelSize}`;
-      const displayName =
-        engine === 'luxtts'
-          ? 'LuxTTS'
-          : engine === 'chatterbox'
-            ? 'Chatterbox TTS'
-            : engine === 'chatterbox_turbo'
-              ? 'Chatterbox Turbo'
-              : engine === 'tada'
-                ? data.modelSize === '3B'
-                  ? 'TADA 3B Multilingual'
-                  : 'TADA 1B'
-                : engine === 'kokoro'
-                  ? 'Kokoro 82M'
-                  : engine === 'qwen_custom_voice'
-                    ? data.modelSize === '1.7B'
-                      ? 'Qwen CustomVoice 1.7B'
-                      : 'Qwen CustomVoice 0.6B'
-                    : data.modelSize === '1.7B'
-                      ? 'Qwen TTS 1.7B'
-                      : 'Qwen TTS 0.6B';
+      const modelSize = data.modelSize || '1.7B';
+      let modelName = '';
+      let displayName = '';
+
+      if (modelSize.startsWith('custom:')) {
+        modelName = modelSize;
+        displayName = modelSize.replace('custom:', '');
+      } else {
+        modelName =
+          engine === 'luxtts'
+            ? 'luxtts'
+            : engine === 'chatterbox'
+              ? 'chatterbox-tts'
+              : engine === 'chatterbox_turbo'
+                ? 'chatterbox-turbo'
+                : engine === 'tada'
+                  ? modelSize === '3B'
+                    ? 'tada-3b-ml'
+                    : 'tada-1b'
+                  : engine === 'kokoro'
+                    ? 'kokoro'
+                    : engine === 'qwen_custom_voice'
+                      ? `qwen-custom-voice-${modelSize}`
+                      : `qwen-tts-${modelSize}`;
+        displayName =
+          engine === 'luxtts'
+            ? 'LuxTTS'
+            : engine === 'chatterbox'
+              ? 'Chatterbox TTS'
+              : engine === 'chatterbox_turbo'
+                ? 'Chatterbox Turbo'
+                : engine === 'tada'
+                  ? modelSize === '3B'
+                    ? 'TADA 3B Multilingual'
+                    : 'TADA 1B'
+                  : engine === 'kokoro'
+                    ? 'Kokoro 82M'
+                    : engine === 'qwen_custom_voice'
+                      ? modelSize === '1.7B'
+                        ? 'Qwen CustomVoice 1.7B'
+                        : 'Qwen CustomVoice 0.6B'
+                      : modelSize === '1.7B'
+                        ? 'Qwen TTS 1.7B'
+                        : 'Qwen TTS 0.6B';
+      }
 
       // Check if model needs downloading
       try {
         const modelStatus = await apiClient.getModelStatus();
         const model = modelStatus.models.find((m) => m.model_name === modelName);
 
-        if (model && !model.downloaded) {
-          setDownloadingModelName(modelName);
-          setDownloadingDisplayName(displayName);
+        if (model) {
+          displayName = model.display_name;
+          if (!model.downloaded) {
+            // Not yet downloaded — enable progress tracking UI
+            setDownloadingModelName(modelName);
+            setDownloadingDisplayName(displayName);
+          }
         }
       } catch (error) {
+        // Non-fatal: generation will still attempt and may trigger download on the backend
         console.error('Failed to check model status:', error);
       }
 
@@ -146,7 +172,7 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
         text: data.text,
         language: data.language,
         seed: data.seed,
-        model_size: hasModelSizes ? data.modelSize : undefined,
+        model_size: (hasModelSizes || data.modelSize?.startsWith('custom:')) ? data.modelSize : undefined,
         engine,
         instruct: supportsInstruct ? data.instruct || undefined : undefined,
         max_chunk_chars: maxChunkChars,
